@@ -1,7 +1,7 @@
 addon.name = 'jobservices';
 addon.author = 'Maestrel';
-addon.version = '1.4.0';
-addon.desc = 'Exports job levels, experience, combat/magic skills, learned spells, tracked job abilities, mission & quest progress, player currencies, persistent obtained log, and currently held items for JOB Services.';
+addon.version = '1.5.2';
+addon.desc = 'Exports job levels, experience, combat/magic skills, learned spells, tracked job abilities, mission & quest progress, player currencies, persistent obtained log, and currently held items for JOB Services (with automatic Phoenix/Horizon server detection).';
 
 require 'common';
 
@@ -10,10 +10,21 @@ local outputPath = addon.path .. '/sync.json';
 local logPath = addon.path .. '/obtained-log.json';
 local configPath = addon.path .. '/config.lua';
 
+local SERVER_DISPLAY = {
+    horizon = 'Horizon',
+    phoenix = 'Phoenix',
+};
+
 local function loadConfig()
+    local probe = io.open(configPath, 'rb');
+    if probe == nil then
+        return { character = '', server = '' }, nil;
+    end
+    probe:close();
+
     local loader, loadErr = loadfile(configPath);
     if loader == nil then
-        return nil, ('Could not load config.lua (%s). Copy config.lua beside jobservices.lua and set server to horizon or phoenix.'):format(tostring(loadErr));
+        return nil, ('Could not load config.lua (%s). Fix config.lua or remove it to use automatic server detection.'):format(tostring(loadErr));
     end
 
     local ok, config = pcall(loader);
@@ -29,7 +40,84 @@ end
 
 local userConfig, configLoadError = loadConfig();
 local CHARACTER_NAME = userConfig and userConfig.character or '';
-local SERVER_NAME = userConfig and userConfig.server or '';
+local CONFIG_SERVER = userConfig and userConfig.server or '';
+local detectedServerMode = nil;
+local detectedServerSource = nil;
+
+local function matchServerKeyword(value)
+    if type(value) ~= 'string' or value == '' then
+        return nil;
+    end
+    local lower = string.lower(value);
+    if lower:find('horizon', 1, true) then
+        return 'horizon';
+    end
+    if lower:find('phoenix', 1, true) then
+        return 'phoenix';
+    end
+    return nil;
+end
+
+local function readBootConfigString(configMgr, section, key)
+    local ok, val = pcall(function () return configMgr:GetString('boot', section, key); end);
+    if ok and type(val) == 'string' and val ~= '' then
+        return val;
+    end
+    local okC, valC = pcall(function () return configMgr:GetCString('boot', section, key); end);
+    if okC and type(valC) == 'string' and valC ~= '' then
+        return valC;
+    end
+    return nil;
+end
+
+local function detectServerFromEnvironment()
+    -- 1. Ashita v4 boot configuration (--server argument in xiloader boot command).
+    local okMgr, configMgr = pcall(function () return AshitaCore:GetConfigurationManager(); end);
+    if okMgr and configMgr ~= nil then
+        local checks = {
+            { 'ashita.boot', 'command' },
+            { 'ffxi.boot', 'command' },
+            { 'ashita.boot', 'file' },
+            { 'ashita.boot', 'script' },
+        };
+        for _, pair in ipairs(checks) do
+            local val = readBootConfigString(configMgr, pair[1], pair[2]);
+            local matched = matchServerKeyword(val);
+            if matched ~= nil then
+                return matched, 'Ashita boot config';
+            end
+        end
+    end
+
+    -- 2. Addon or Ashita install path (e.g. ...\HorizonXI\Game\addons\... or ...\PhoenixXI\...).
+    local fromAddonPath = matchServerKeyword(addon.path);
+    if fromAddonPath ~= nil then
+        return fromAddonPath, 'addon install path';
+    end
+    local okPath, installPath = pcall(function () return AshitaCore:GetInstallPath(); end);
+    if okPath then
+        local fromInstall = matchServerKeyword(installPath);
+        if fromInstall ~= nil then
+            return fromInstall, 'Ashita install path';
+        end
+    end
+
+    return nil, nil;
+end
+
+local function resolveServer()
+    local cfgLower = string.lower(CONFIG_SERVER);
+    if cfgLower == 'horizon' or cfgLower == 'phoenix' then
+        return cfgLower, SERVER_DISPLAY[cfgLower], 'config.lua';
+    end
+    if detectedServerMode == nil then
+        detectedServerMode, detectedServerSource = detectServerFromEnvironment();
+    end
+    if detectedServerMode ~= nil then
+        return detectedServerMode, SERVER_DISPLAY[detectedServerMode], detectedServerSource;
+    end
+    return nil, nil, nil;
+end
 
 local lastScan = 0;
 local lastPayload = nil;
@@ -62,8 +150,9 @@ local questData = {
     completed = {},
 };
 local hasCurrencyMenuData = false;
-local loggedCurrencyCapture = false;
 local currencyMenuData = {};
+local packetGilAmount = nil;
+local pendingConquestPoints = nil;
 local combatSkillPacketData = {};
 local TRACKED_SKILL_IDS = {
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
@@ -301,8 +390,9 @@ local function resetCharacterSessionData()
         completed = {},
     };
     hasCurrencyMenuData = false;
-    loggedCurrencyCapture = false;
     currencyMenuData = {};
+    packetGilAmount = nil;
+    pendingConquestPoints = nil;
     combatSkillPacketData = {};
 end
 
@@ -397,6 +487,7 @@ local function captureMissionLog(data)
 end
 
 -- Packet 0x062 carries combat & magic skill levels starting at offset 0x80 (uint16 per skill ID; bit 15 = capped).
+-- FFXI sends 0 (or job-capped values) for skills inactive on the current job, so keep the highest observed value per character.
 local function captureCombatSkills(data)
     if type(data) ~= 'string' or #data < (0x80 + 44 * 2) then
         return;
@@ -404,7 +495,12 @@ local function captureCombatSkills(data)
     for _, skillId in ipairs(TRACKED_SKILL_IDS) do
         local raw = readUInt16(data, 0x80 + skillId * 2);
         if raw ~= nil then
-            combatSkillPacketData[tostring(skillId)] = raw % 0x8000;
+            local val = raw % 0x8000;
+            local key = tostring(skillId);
+            local prev = combatSkillPacketData[key] or 0;
+            if val > prev then
+                combatSkillPacketData[key] = val;
+            end
         end
     end
 end
@@ -430,12 +526,13 @@ local function collectSkills(player)
     local hasAny = false;
     for _, skillId in ipairs(TRACKED_SKILL_IDS) do
         local key = tostring(skillId);
-        local val = combatSkillPacketData[key];
+        local val = combatSkillPacketData[key] or 0;
         local memVal = readMemoryCombatSkill(player, skillId);
-        if memVal ~= nil and (val == nil or memVal > val) then
+        if memVal ~= nil and memVal > val then
             val = memVal;
+            combatSkillPacketData[key] = val;
         end
-        if val ~= nil then
+        if val > 0 then
             skills[key] = val;
             hasAny = true;
         end
@@ -472,54 +569,145 @@ local function collectQuests()
     return result;
 end
 
+local NATION_CP_KEYS = {
+    sandoria = 'conquestSandoria',
+    bastok = 'conquestBastok',
+    windurst = 'conquestWindurst',
+};
+
+local function resolveHomeNationKey()
+    if missionData.nation ~= nil and NATION_CP_KEYS[missionData.nation] ~= nil then
+        return missionData.nation;
+    end
+    local memory = AshitaCore:GetMemoryManager();
+    if memory ~= nil then
+        local player = memory:GetPlayer();
+        if player ~= nil then
+            local ok, nat = pcall(function () return player:GetNation(); end);
+            if ok and NATION_KEYS[nat] ~= nil then
+                return NATION_KEYS[nat];
+            end
+        end
+        local party = memory:GetParty();
+        if party ~= nil then
+            local ok, nat = pcall(function () return party:GetMemberNation(0); end);
+            if ok and NATION_KEYS[nat] ~= nil then
+                return NATION_KEYS[nat];
+            end
+        end
+    end
+    return nil;
+end
+
+local function applyPendingConquestPoints()
+    if pendingConquestPoints == nil then
+        return;
+    end
+    local nationKey = resolveHomeNationKey();
+    if nationKey ~= nil and NATION_CP_KEYS[nationKey] ~= nil then
+        currencyMenuData[NATION_CP_KEYS[nationKey]] = pendingConquestPoints;
+        hasCurrencyMenuData = true;
+        pendingConquestPoints = nil;
+    end
+end
+
+-- Packet 0x005E (Conquest / Besieged Map) is sent on zone and Region Info -> Conquest/Besieged,
+-- carrying home-nation Conquest Points (0x90) and Imperial Standing (0xB0) on both Phoenix and HorizonXI.
+local function captureConquestMap(data)
+    if type(data) ~= 'string' or #data < 0x94 then
+        return;
+    end
+    local cp = readUInt32(data, 0x90);
+    if type(cp) == 'number' and cp >= 0 and cp < 0x80000000 then
+        local nationKey = resolveHomeNationKey();
+        if nationKey ~= nil and NATION_CP_KEYS[nationKey] ~= nil then
+            currencyMenuData[NATION_CP_KEYS[nationKey]] = cp;
+            pendingConquestPoints = nil;
+        else
+            pendingConquestPoints = cp;
+        end
+        hasCurrencyMenuData = true;
+    end
+    if #data >= 0xB4 then
+        local is = readUInt32(data, 0xB0);
+        if type(is) == 'number' and is >= 0 and is < 0x80000000 then
+            currencyMenuData.imperialStanding = is;
+            hasCurrencyMenuData = true;
+        end
+    end
+end
+
+-- Packets 0x0020 (Inventory Item) and 0x001E (Inventory Modify) carry Gil updates for bag 0, slot 0.
+local function captureGilPacket(packetId, data)
+    if type(data) ~= 'string' then
+        return;
+    end
+    if packetId == 0x0020 and #data >= 0x10 then
+        local itemId = readUInt16(data, 0x0C);
+        local bag = data:byte(0x0E + 1);
+        local slot = data:byte(0x0F + 1);
+        if bag == 0 and slot == 0 and (itemId == 65535 or itemId == 0xFFFF) then
+            local count = readUInt32(data, 0x04);
+            if type(count) == 'number' and count >= 0 and count < 0x80000000 then
+                packetGilAmount = count;
+            end
+        end
+    elseif packetId == 0x001E and #data >= 0x0A then
+        local bag = data:byte(0x08 + 1);
+        local slot = data:byte(0x09 + 1);
+        if bag == 0 and slot == 0 then
+            local count = readUInt32(data, 0x04);
+            if type(count) == 'number' and count >= 0 and count < 0x80000000 then
+                packetGilAmount = count;
+            end
+        end
+    end
+end
+
 -- Packet 0x0113 carries Currency Menu 1 balances when the player opens Status -> Currencies.
 local function captureCurrencies1(data)
     if type(data) ~= 'string' or #data < 0x1C then
         return;
     end
 
-    local nextData = {};
     local function setNonNeg(key, val)
-        if type(val) == 'number' and val >= 0 then
-            nextData[key] = val;
+        if type(val) == 'number' and val >= 0 and val < 0x80000000 then
+            currencyMenuData[key] = val;
         end
     end
 
-    setNonNeg('conquestSandoria', readInt32(data, 0x04));
-    setNonNeg('conquestBastok', readInt32(data, 0x08));
-    setNonNeg('conquestWindurst', readInt32(data, 0x0C));
+    setNonNeg('conquestSandoria', readUInt32(data, 0x04));
+    setNonNeg('conquestBastok', readUInt32(data, 0x08));
+    setNonNeg('conquestWindurst', readUInt32(data, 0x0C));
     setNonNeg('beastmenSealsStored', readUInt16(data, 0x10));
     setNonNeg('kindredSealsStored', readUInt16(data, 0x12));
     setNonNeg('ancientBeastcoinsStored', readUInt16(data, 0x1A));
 
     if #data >= 0x80 then
-        setNonNeg('imperialStanding', readInt32(data, 0x7C));
+        setNonNeg('imperialStanding', readUInt32(data, 0x7C));
     end
     if #data >= 0x94 then
-        setNonNeg('assaultLeujaoam', readInt32(data, 0x80));
-        setNonNeg('assaultMamool', readInt32(data, 0x84));
-        setNonNeg('assaultLebros', readInt32(data, 0x88));
-        setNonNeg('assaultPeriqia', readInt32(data, 0x8C));
-        setNonNeg('assaultIlrusi', readInt32(data, 0x90));
+        setNonNeg('assaultLeujaoam', readUInt32(data, 0x80));
+        setNonNeg('assaultMamool', readUInt32(data, 0x84));
+        setNonNeg('assaultLebros', readUInt32(data, 0x88));
+        setNonNeg('assaultPeriqia', readUInt32(data, 0x8C));
+        setNonNeg('assaultIlrusi', readUInt32(data, 0x90));
     end
     if #data >= 0x9C then
-        setNonNeg('nyzulTokens', readInt32(data, 0x94));
-        setNonNeg('zeni', readInt32(data, 0x98));
+        setNonNeg('nyzulTokens', readUInt32(data, 0x94));
+        setNonNeg('zeni', readUInt32(data, 0x98));
     end
     if #data >= 0xA8 then
-        setNonNeg('therionIchor', readInt32(data, 0xA0));
-        setNonNeg('alliedNotes', readInt32(data, 0xA4));
+        setNonNeg('therionIchor', readUInt32(data, 0xA0));
+        setNonNeg('alliedNotes', readUInt32(data, 0xA4));
     end
 
-    currencyMenuData = nextData;
+    pendingConquestPoints = nil;
     hasCurrencyMenuData = true;
-    if not loggedCurrencyCapture then
-        loggedCurrencyCapture = true;
-        print('[jobservices] Currency menu data captured and ready to sync.');
-    end
 end
 
 local function collectCurrencies()
+    applyPendingConquestPoints();
     local inventory = AshitaCore:GetMemoryManager():GetInventory();
     local result = {
         menuSynced = hasCurrencyMenuData,
@@ -527,8 +715,10 @@ local function collectCurrencies()
 
     if inventory ~= nil then
         local gilItem = inventory:GetContainerItem(0, 0);
-        if gilItem ~= nil and (gilItem.Id == 65535 or gilItem.Id == 0xFFFF) and gilItem.Count ~= nil and gilItem.Count >= 0 then
+        if gilItem ~= nil and (gilItem.Id == 65535 or gilItem.Id == 0xFFFF or gilItem.Id == 0) and type(gilItem.Count) == 'number' and gilItem.Count >= 0 then
             result.gil = gilItem.Count;
+        elseif packetGilAmount ~= nil then
+            result.gil = packetGilAmount;
         end
 
         local invCounts = {};
@@ -790,9 +980,9 @@ local function writeSync()
         return;
     end
 
-    local trackerMode = string.lower(SERVER_NAME);
+    local trackerMode, serverDisplay = resolveServer();
     if trackerMode ~= 'horizon' and trackerMode ~= 'phoenix' then
-        local message = 'Set server to horizon or phoenix in addons/jobservices/config.lua to select the tracker mode.';
+        local message = 'Could not auto-detect server (Phoenix or Horizon). Set server to horizon or phoenix in addons/jobservices/config.lua.';
         if message ~= lastConfigError then
             print('[jobservices] ' .. message);
             lastConfigError = message;
@@ -812,7 +1002,7 @@ local function writeSync()
         version = 1,
         player = {
             name = character,
-            server = SERVER_NAME,
+            server = serverDisplay,
         },
         trackerMode = trackerMode,
         jobLevels = jobLevels,
@@ -876,13 +1066,36 @@ end);
 
 ashita.events.register('packet_in', 'jobservices_packets', function (e)
     local data = e.data_modified or e.data;
-    if e.id == 0x0044 then
+    if e.id == 0x001E or e.id == 0x0020 then
+        captureGilPacket(e.id, data);
+    elseif e.id == 0x0044 then
         captureAutomatonEquipment(data);
     elseif e.id == 0x0056 then
         captureMissionLog(data);
+    elseif e.id == 0x005E then
+        captureConquestMap(data);
     elseif e.id == 0x0062 then
         captureCombatSkills(data);
     elseif e.id == 0x0113 then
         captureCurrencies1(data);
+    end
+end);
+
+-- Fallback server detection from login MOTD / server system banner if boot config & install path are generic.
+ashita.events.register('text_in', 'jobservices_server_detect', function (e)
+    if detectedServerMode ~= nil or CONFIG_SERVER ~= '' then
+        return;
+    end
+    local msg = e and (e.message_modified or e.message);
+    if type(msg) ~= 'string' or msg == '' then
+        return;
+    end
+    local lower = string.lower(msg);
+    if lower:find('horizonxi', 1, true) or lower:find('welcome to horizon', 1, true) then
+        detectedServerMode = 'horizon';
+        detectedServerSource = 'server message';
+    elseif lower:find('phoenix-xi', 1, true) or lower:find('phoenixffxi', 1, true) or lower:find('phoenix xi', 1, true) or lower:find('welcome to phoenix', 1, true) then
+        detectedServerMode = 'phoenix';
+        detectedServerSource = 'server message';
     end
 end);

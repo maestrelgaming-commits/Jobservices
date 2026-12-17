@@ -1,7 +1,6 @@
--- Character configuration for JOB Services.
--- Edit this file once; updating jobservices.lua will not overwrite your settings.
--- Leave character empty ('') to use the logged-in character name reported by Ashita.
--- Set server to 'horizon' or 'phoenix' to select the matching tracker mode.
+-- Optional character & server overrides for JOB Services.
+-- Leave both empty ('') to auto-detect your character name and server (Phoenix or Horizon).
+-- Set server to 'horizon' or 'phoenix' only if automatic detection cannot identify your server.
 return {
     character = '',
     server = '',
