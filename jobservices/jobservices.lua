@@ -1,6 +1,6 @@
 addon.name = 'jobservices';
 addon.author = 'Maestrel';
-addon.version = '1.5.4';
+addon.version = '1.5.5';
 addon.desc = 'Exports job levels, experience, combat/magic skills, learned spells, tracked job abilities, mission & quest progress, player currencies, persistent obtained log, and currently held items for JOB Services (with automatic Phoenix/Horizon server detection).';
 
 require 'common';
@@ -1094,6 +1094,7 @@ local function writeSync()
 
     local payload = {
         version = 1,
+        addonVersion = addon.version,
         player = {
             name = character,
             server = serverDisplay,
