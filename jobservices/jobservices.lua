@@ -1,6 +1,6 @@
 addon.name = 'jobservices';
 addon.author = 'Maestrel';
-addon.version = '1.5.2';
+addon.version = '1.5.4';
 addon.desc = 'Exports job levels, experience, combat/magic skills, learned spells, tracked job abilities, mission & quest progress, player currencies, persistent obtained log, and currently held items for JOB Services (with automatic Phoenix/Horizon server detection).';
 
 require 'common';
@@ -136,6 +136,7 @@ local NATION_KEYS = {
     [2] = 'windurst',
 };
 local automatonItemIds = {};
+local automatonEquipped = nil;
 local hasMissionData = false;
 local loggedMissionCapture = false;
 local missionData = {
@@ -156,6 +157,7 @@ local pendingConquestPoints = nil;
 local combatSkillPacketData = {};
 local TRACKED_SKILL_IDS = {
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+    22, 23, 24,
     25, 26, 27, 28, 29, 30, 31,
     32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43,
 };
@@ -376,6 +378,7 @@ end
 
 local function resetCharacterSessionData()
     automatonItemIds = {};
+    automatonEquipped = nil;
     hasMissionData = false;
     loggedMissionCapture = false;
     missionData = {
@@ -811,17 +814,51 @@ local function captureAutomatonEquipment(data)
     local itemIds = {};
     local head = data:byte(0x08 + 1);
     local frame = data:byte(0x09 + 1);
-    if head ~= nil and head > 0 then
-        itemIds[#itemIds + 1] = PUP_HEAD_FRAME_ITEM_BASE + head;
+    local headId = (head ~= nil and head > 0) and (PUP_HEAD_FRAME_ITEM_BASE + head) or nil;
+    local frameId = (frame ~= nil and frame > 0) and (PUP_HEAD_FRAME_ITEM_BASE + frame) or nil;
+    local eqAttachments = {};
+    if headId ~= nil then
+        itemIds[#itemIds + 1] = headId;
     end
-    if frame ~= nil and frame > 0 then
-        itemIds[#itemIds + 1] = PUP_HEAD_FRAME_ITEM_BASE + frame;
+    if frameId ~= nil then
+        itemIds[#itemIds + 1] = frameId;
     end
     for slot = 1, PUP_ATTACHMENT_COUNT do
         local attachment = data:byte(0x0A + slot);
         if attachment ~= nil and attachment > 0 then
-            itemIds[#itemIds + 1] = PUP_ATTACHMENT_ITEM_BASE + attachment;
+            local attId = PUP_ATTACHMENT_ITEM_BASE + attachment;
+            itemIds[#itemIds + 1] = attId;
+            eqAttachments[#eqAttachments + 1] = attId;
         end
+    end
+
+    if headId ~= nil or frameId ~= nil then
+        local autoName = nil;
+        if #data >= 0x68 then
+            local rawName = data:sub(0x58 + 1, 0x68);
+            local nul = rawName:find('\0', 1, true);
+            if nul ~= nil then
+                rawName = rawName:sub(1, nul - 1);
+            end
+            rawName = rawName:gsub('^%s*(.-)%s*$', '%1');
+            if rawName ~= '' then
+                autoName = rawName;
+            end
+        end
+        local hp = (#data >= 0x6A) and readUInt16(data, 0x68) or nil;
+        local maxHp = (#data >= 0x6C) and readUInt16(data, 0x6A) or nil;
+        local mp = (#data >= 0x6E) and readUInt16(data, 0x6C) or nil;
+        local maxMp = (#data >= 0x70) and readUInt16(data, 0x6E) or nil;
+        automatonEquipped = {
+            name = autoName,
+            headId = headId,
+            frameId = frameId,
+            attachmentIds = eqAttachments,
+            hp = hp,
+            maxHp = maxHp,
+            mp = mp,
+            maxMp = maxMp,
+        };
     end
 
     if #data >= 0x58 then
@@ -833,7 +870,64 @@ local function captureAutomatonEquipment(data)
         end
     end
 
+    if #data >= 0x7A then
+        local autoSkills = {
+            { '22', readUInt16(data, 0x70) },
+            { '23', readUInt16(data, 0x74) },
+            { '24', readUInt16(data, 0x78) },
+        };
+        for _, pair in ipairs(autoSkills) do
+            local key, val = pair[1], pair[2];
+            if val ~= nil then
+                val = val % 0x8000;
+                if val > (combatSkillPacketData[key] or 0) then
+                    combatSkillPacketData[key] = val;
+                end
+            end
+        end
+    end
+
     automatonItemIds = itemIds;
+end
+
+local function resolveItemNameById(resources, itemId)
+    if resources == nil or itemId == nil then
+        return nil;
+    end
+    local item = resources:GetItemById(itemId);
+    if item ~= nil and item.Name ~= nil and type(item.Name[1]) == 'string' and item.Name[1] ~= '' then
+        return item.Name[1];
+    end
+    return nil;
+end
+
+local function collectAutomatonEquipped()
+    if automatonEquipped == nil then
+        return nil;
+    end
+    local resources = AshitaCore:GetResourceManager();
+    local headName = resolveItemNameById(resources, automatonEquipped.headId);
+    local frameName = resolveItemNameById(resources, automatonEquipped.frameId);
+    if headName == nil and frameName == nil then
+        return nil;
+    end
+    local attNames = {};
+    for _, attId in ipairs(automatonEquipped.attachmentIds or {}) do
+        local name = resolveItemNameById(resources, attId);
+        if name ~= nil then
+            attNames[#attNames + 1] = name;
+        end
+    end
+    return {
+        name = automatonEquipped.name,
+        head = headName,
+        frame = frameName,
+        attachments = attNames,
+        hp = automatonEquipped.hp,
+        maxHp = automatonEquipped.maxHp,
+        mp = automatonEquipped.mp,
+        maxMp = automatonEquipped.maxMp,
+    };
 end
 
 local function hasAnyJobLevel(jobLevels)
@@ -1017,6 +1111,7 @@ local function writeSync()
         spells = collectSpells(player),
         abilities = collectAbilities(player),
         skills = collectSkills(player),
+        automaton = collectAutomatonEquipped(),
         missions = collectMissions(),
         quests = collectQuests(),
         currencies = collectCurrencies(),
