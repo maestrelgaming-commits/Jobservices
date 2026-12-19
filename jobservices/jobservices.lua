@@ -1,6 +1,6 @@
 addon.name = 'jobservices';
 addon.author = 'Maestrel';
-addon.version = '1.5.5';
+addon.version = '1.5.6';
 addon.desc = 'Exports job levels, experience, combat/magic skills, learned spells, tracked job abilities, mission & quest progress, player currencies, persistent obtained log, and currently held items for JOB Services (with automatic Phoenix/Horizon server detection).';
 
 require 'common';
@@ -983,7 +983,7 @@ local function saveObtainedLogStore(store)
     lastLogWriteError = nil;
 end
 
-local function updateObtainedLog(trackerMode, character, jobLevels)
+local function updateObtainedLog(trackerMode, character, jobLevels, mainJob, expCurrent, expNeeded)
     local store = loadObtainedLogStore();
     local charKey = trackerMode .. ':' .. string.lower(character);
     local record = store.characters[charKey];
@@ -993,6 +993,7 @@ local function updateObtainedLog(trackerMode, character, jobLevels)
         record = {
             initialized = false,
             maxLevels = {},
+            jobExp = {},
             seen = {},
             entries = {},
         };
@@ -1000,8 +1001,14 @@ local function updateObtainedLog(trackerMode, character, jobLevels)
         dirty = true;
     end
     if type(record.maxLevels) ~= 'table' then record.maxLevels = {}; dirty = true; end
+    if type(record.jobExp) ~= 'table' then record.jobExp = {}; dirty = true; end
     if type(record.seen) ~= 'table' then record.seen = {}; dirty = true; end
     if type(record.entries) ~= 'table' then record.entries = {}; dirty = true; end
+
+    local levelByJob = {};
+    for _, item in ipairs(jobLevels) do
+        levelByJob[item.job] = item.level;
+    end
 
     local now = os.time();
     if not record.initialized then
@@ -1035,6 +1042,30 @@ local function updateObtainedLog(trackerMode, character, jobLevels)
                         table.remove(record.entries);
                     end
                 end
+                dirty = true;
+            end
+        end
+    end
+
+    for job, exp in pairs(record.jobExp) do
+        local lv = levelByJob[job];
+        if type(exp) ~= 'table' or type(lv) ~= 'number' or exp.level ~= lv then
+            record.jobExp[job] = nil;
+            dirty = true;
+        end
+    end
+    if type(mainJob) == 'string' and mainJob ~= ''
+        and type(expCurrent) == 'number' and expCurrent >= 0
+        and type(expNeeded) == 'number' and expNeeded > 0 then
+        local mainLv = levelByJob[mainJob];
+        if type(mainLv) == 'number' and mainLv > 0 then
+            local prev = record.jobExp[mainJob];
+            if type(prev) ~= 'table' or prev.level ~= mainLv or prev.current ~= expCurrent or prev.needed ~= expNeeded then
+                record.jobExp[mainJob] = {
+                    level = mainLv,
+                    current = expCurrent,
+                    needed = expNeeded,
+                };
                 dirty = true;
             end
         end
@@ -1090,7 +1121,10 @@ local function writeSync()
         return;
     end
 
-    local logRecord = updateObtainedLog(trackerMode, character, jobLevels);
+    local mainJob = JOB_KEYS[player:GetMainJob()];
+    local expCurrent = player:GetExpCurrent();
+    local expNeeded = player:GetExpNeeded();
+    local logRecord = updateObtainedLog(trackerMode, character, jobLevels, mainJob, expCurrent, expNeeded);
 
     local payload = {
         version = 1,
@@ -1102,11 +1136,12 @@ local function writeSync()
         trackerMode = trackerMode,
         jobLevels = jobLevels,
         maxJobLevels = logRecord.maxLevels,
-        mainJob = JOB_KEYS[player:GetMainJob()],
+        mainJob = mainJob,
         experience = {
-            current = player:GetExpCurrent(),
-            needed = player:GetExpNeeded(),
+            current = expCurrent,
+            needed = expNeeded,
         },
+        jobExp = logRecord.jobExp,
         items = collectItems(player),
         keyItems = collectKeyItems(player),
         spells = collectSpells(player),
