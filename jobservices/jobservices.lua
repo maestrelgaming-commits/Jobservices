@@ -1,6 +1,6 @@
 addon.name = 'jobservices';
 addon.author = 'Maestrel';
-addon.version = '1.5.6';
+addon.version = '1.5.7';
 addon.desc = 'Exports job levels, experience, combat/magic skills, learned spells, tracked job abilities, mission & quest progress, player currencies, persistent obtained log, and currently held items for JOB Services (with automatic Phoenix/Horizon server detection).';
 
 require 'common';
@@ -155,6 +155,7 @@ local currencyMenuData = {};
 local packetGilAmount = nil;
 local pendingConquestPoints = nil;
 local combatSkillPacketData = {};
+local sessionFameData = {};
 local TRACKED_SKILL_IDS = {
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
     22, 23, 24,
@@ -397,6 +398,7 @@ local function resetCharacterSessionData()
     packetGilAmount = nil;
     pendingConquestPoints = nil;
     combatSkillPacketData = {};
+    sessionFameData = {};
 end
 
 local function markMissionDataCaptured()
@@ -983,6 +985,121 @@ local function saveObtainedLogStore(store)
     lastLogWriteError = nil;
 end
 
+local function famePointsToLevel(pts)
+    if type(pts) ~= 'number' or pts < 0 then
+        return nil;
+    end
+    if pts >= 613 then return 9; end
+    if pts >= 550 then return 8; end
+    if pts >= 488 then return 7; end
+    if pts >= 425 then return 6; end
+    if pts >= 325 then return 5; end
+    if pts >= 225 then return 4; end
+    if pts >= 125 then return 3; end
+    if pts >= 50 then return 2; end
+    return 1;
+end
+
+local function setSessionFame(area, level)
+    if type(area) ~= 'string' or type(level) ~= 'number' then
+        return;
+    end
+    local lv = math.floor(level);
+    if lv < 1 or lv > 9 then
+        return;
+    end
+    sessionFameData[area] = lv;
+    if area == 'windurst' then
+        sessionFameData['kazham'] = lv;
+    elseif area == 'kazham' then
+        sessionFameData['windurst'] = lv;
+    elseif area == 'rabao' then
+        sessionFameData['selbinaMhaura'] = lv;
+    elseif area == 'selbinaMhaura' then
+        sessionFameData['rabao'] = lv;
+    end
+end
+
+-- Captures regional Fame Level (1-9) when speaking to Fame Checker NPCs (packets 0x0032 / 0x0034).
+local function captureFameEvent(packetId, data)
+    if type(data) ~= 'string' then
+        return;
+    end
+    local zoneId, eventId, param0 = nil, nil, nil;
+    if packetId == 0x0032 and #data >= 0x0E then
+        zoneId = readUInt16(data, 0x0A);
+        eventId = readUInt16(data, 0x0C);
+    elseif packetId == 0x0034 and #data >= 0x2E then
+        param0 = readUInt32(data, 0x08);
+        zoneId = readUInt16(data, 0x2A);
+        eventId = readUInt16(data, 0x2C);
+    else
+        return;
+    end
+    if zoneId == nil or eventId == nil then
+        return;
+    end
+
+    if zoneId == 230 and eventId == 31 and param0 ~= nil then
+        -- Southern San d'Oria: Namonutice (param0 = raw fame points)
+        setSessionFame('sandoria', famePointsToLevel(param0));
+    elseif zoneId == 236 and eventId >= 211 and eventId <= 219 then
+        -- Port Bastok: Flaco
+        setSessionFame('bastok', eventId - 210);
+    elseif zoneId == 238 and eventId >= 688 and eventId <= 695 then
+        -- Windurst Waters: Zabirego-Hajigo (Fame 1-8)
+        setSessionFame('windurst', eventId - 687);
+    elseif zoneId == 238 and eventId == 784 then
+        -- Windurst Waters: Zabirego-Hajigo (Fame 9)
+        setSessionFame('windurst', 9);
+    elseif zoneId == 245 and eventId == 82 and param0 ~= nil then
+        -- Lower Jeuno: Mendi (param0 = raw Jeuno fame points)
+        setSessionFame('jeuno', famePointsToLevel(param0));
+    elseif zoneId == 247 and eventId >= 57 and eventId <= 65 then
+        -- Rabao: Waylea (Selbina & Rabao Fame)
+        setSessionFame('rabao', eventId - 56);
+    elseif zoneId == 250 and eventId >= 252 and eventId <= 260 then
+        -- Kazham: Ney Hiparujah (shared with Windurst)
+        setSessionFame('kazham', eventId - 251);
+    elseif zoneId == 252 and eventId >= 100 and eventId <= 108 then
+        -- Norg: Vaultimand (Norg / Tenshodo Fame)
+        setSessionFame('norg', eventId - 99);
+    end
+end
+
+local FAME_CHAT_AREAS = {
+    { pattern = "san d'oria", key = 'sandoria' },
+    { pattern = 'sandoria', key = 'sandoria' },
+    { pattern = 'bastok', key = 'bastok' },
+    { pattern = 'windurst', key = 'windurst' },
+    { pattern = 'jeuno', key = 'jeuno' },
+    { pattern = 'selbina', key = 'selbinaMhaura' },
+    { pattern = 'rabao', key = 'rabao' },
+    { pattern = 'kazham', key = 'kazham' },
+    { pattern = 'norg', key = 'norg' },
+    { pattern = 'tenshodo', key = 'norg' },
+};
+
+local function captureFameText(msg)
+    if type(msg) ~= 'string' or msg == '' then
+        return;
+    end
+    local lower = string.lower(msg);
+    if not lower:find('fame', 1, true) and not lower:find('rank', 1, true) and not lower:find('level', 1, true) then
+        return;
+    end
+    for _, item in ipairs(FAME_CHAT_AREAS) do
+        local s, e = lower:find(item.pattern, 1, true);
+        if s ~= nil then
+            local tail = lower:sub(e + 1, e + 32);
+            local num = tail:match('^[^%d\r\n]-([1-9])%f[%D]');
+            if num ~= nil then
+                setSessionFame(item.key, tonumber(num));
+            end
+        end
+    end
+end
+
 local function updateObtainedLog(trackerMode, character, jobLevels, mainJob, expCurrent, expNeeded)
     local store = loadObtainedLogStore();
     local charKey = trackerMode .. ':' .. string.lower(character);
@@ -994,6 +1111,7 @@ local function updateObtainedLog(trackerMode, character, jobLevels, mainJob, exp
             initialized = false,
             maxLevels = {},
             jobExp = {},
+            fame = {},
             seen = {},
             entries = {},
         };
@@ -1002,6 +1120,7 @@ local function updateObtainedLog(trackerMode, character, jobLevels, mainJob, exp
     end
     if type(record.maxLevels) ~= 'table' then record.maxLevels = {}; dirty = true; end
     if type(record.jobExp) ~= 'table' then record.jobExp = {}; dirty = true; end
+    if type(record.fame) ~= 'table' then record.fame = {}; dirty = true; end
     if type(record.seen) ~= 'table' then record.seen = {}; dirty = true; end
     if type(record.entries) ~= 'table' then record.entries = {}; dirty = true; end
 
@@ -1068,6 +1187,13 @@ local function updateObtainedLog(trackerMode, character, jobLevels, mainJob, exp
                 };
                 dirty = true;
             end
+        end
+    end
+
+    for area, lv in pairs(sessionFameData) do
+        if type(lv) == 'number' and lv >= 1 and lv <= 9 and record.fame[area] ~= lv then
+            record.fame[area] = lv;
+            dirty = true;
         end
     end
 
@@ -1150,6 +1276,7 @@ local function writeSync()
         automaton = collectAutomatonEquipped(),
         missions = collectMissions(),
         quests = collectQuests(),
+        fame = logRecord.fame,
         currencies = collectCurrencies(),
         obtainedLog = logRecord.entries,
     };
@@ -1199,10 +1326,13 @@ ashita.events.register('packet_in', 'jobservices_packets', function (e)
     local data = e.data_modified or e.data;
     if e.id == 0x001E or e.id == 0x0020 then
         captureGilPacket(e.id, data);
+    elseif e.id == 0x0032 or e.id == 0x0034 then
+        captureFameEvent(e.id, data);
     elseif e.id == 0x0044 then
         captureAutomatonEquipment(data);
     elseif e.id == 0x0056 then
         captureMissionLog(data);
+        lastScan = 0;
     elseif e.id == 0x005E then
         captureConquestMap(data);
     elseif e.id == 0x0062 then
@@ -1212,13 +1342,14 @@ ashita.events.register('packet_in', 'jobservices_packets', function (e)
     end
 end);
 
--- Fallback server detection from login MOTD / server system banner if boot config & install path are generic.
+-- Fallback server detection & optional !fame chat capture.
 ashita.events.register('text_in', 'jobservices_server_detect', function (e)
-    if detectedServerMode ~= nil or CONFIG_SERVER ~= '' then
-        return;
-    end
     local msg = e and (e.message_modified or e.message);
     if type(msg) ~= 'string' or msg == '' then
+        return;
+    end
+    captureFameText(msg);
+    if detectedServerMode ~= nil or CONFIG_SERVER ~= '' then
         return;
     end
     local lower = string.lower(msg);
