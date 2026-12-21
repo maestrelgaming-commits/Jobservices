@@ -22,32 +22,30 @@ Option B: Edit this README directly on GitHub.com and drag-and-drop your screens
 -->
 
 ### 1. Home & Ashita Sync Overview
-![Home and Ashita Sync](<img width="1464" height="1143" alt="image" src="https://github.com/user-attachments/assets/5da0f8f5-26c7-441e-8630-3129d38bcc23" />
-
-)
 *Saved character profiles (separated per server), live Ashita `sync.json` sync status, and header currency bar.*
+(<img width="1464" height="1143" alt="image" src="https://github.com/user-attachments/assets/5da0f8f5-26c7-441e-8630-3129d38bcc23" />
+
 
 ### 2. Jobs, Gear, Spells & Skills
-![Jobs Gear and Spells](<img width="1471" height="1114" alt="image" src="https://github.com/user-attachments/assets/c89f8463-31f9-4028-8e1a-9af5b3d61be6" />
-)
 *Per-job level & EXP bar, AFv1 / AFv1+1 / AFv2 (Relic) / AFv2+1 tracking, spells with NPC/Quest/Drop tags, BST Jug Pets, PUP Automaton equipment & attachments, and Combat/Magic Skills with next Weapon Skill unlocks.*
+<img width="1471" height="1114" alt="image" src="https://github.com/user-attachments/assets/c89f8463-31f9-4028-8e1a-9af5b3d61be6" />
+
 
 ### 3. Missions & Currency Shops
-![Missions and Currency Shops](<img width="1461" height="1123" alt="image" src="https://github.com/user-attachments/assets/98e02321-4876-46ea-bb6f-b7e36a584e10" />
-<img width="1458" height="1145" alt="image" src="https://github.com/user-attachments/assets/a37f81b0-aeb4-4936-a2b2-8bbbea9d48da" />
-)
 *Mission tracking across all three Nations, Zilart, Chains of Promathia, Aht Urhgan, and Assaults — with active walkthrough steps, multi-item reward icons, and Conquest Points / Imperial Standing / Assault shops.*
+<img width="1461" height="1123" alt="image" src="https://github.com/user-attachments/assets/98e02321-4876-46ea-bb6f-b7e36a584e10" />
+<img width="1458" height="1145" alt="image" src="https://github.com/user-attachments/assets/a37f81b0-aeb4-4936-a2b2-8bbbea9d48da" />
+
 
 ### 4. Quests, Fame & Walkthrough Auto-Check
-![Quests and Fame Tracking](<img width="1235" height="520" alt="image" src="https://github.com/user-attachments/assets/44d9815a-bfa9-479f-8c9e-e85fbce1e793" />
-)
 *Quests grouped by required Fame (with Fame Checker NPC auto-sync), expandable active walkthrough steps automatically crossed off from Key Items & inventory, repeatable indicators, and live reset timers.*
+<img width="1235" height="520" alt="image" src="https://github.com/user-attachments/assets/44d9815a-bfa9-479f-8c9e-e85fbce1e793" />
 
-### 5. Endgame Events & Global Search
-![Events and Global Search](<img width="1287" height="783" alt="image" src="https://github.com/user-attachments/assets/034b0d28-994d-411f-83fb-67efa2207f78" />
-<img width="1237" height="545" alt="image" src="https://github.com/user-attachments/assets/05da8ee6-4668-49b4-8473-0f1cc297e4c5" />
-)
+
+### 5. Endgame Events & Global Search (Work in progress)
 *Server-aware Endgame Events (Dynamis, Limbus, Sky, Sea, KSNM/BCNM/ENM, plus Phoenix HNM/Salvage/Nyzul/Einherjar/ZNM or Horizon HENM) with personal lockout timers and instant Global Search.*
+<img width="1287" height="783" alt="image" src="https://github.com/user-attachments/assets/034b0d28-994d-411f-83fb-67efa2207f78" />
+<img width="1237" height="545" alt="image" src="https://github.com/user-attachments/assets/05da8ee6-4668-49b4-8473-0f1cc297e4c5" />
 
 ---
 
@@ -67,7 +65,7 @@ When loaded in Ashita v4 (`/addon load jobservices`), the addon periodically sca
 - **Spells & Job Abilities:** Learned spells, songs, ninjutsu, blue magic, avatars, and Corsair Phantom Rolls from Ashita's spell/ability lists.
 - **Equipment & Puppetmaster Data:** Tracked AFv1 / AFv1+1 / AFv2 / AFv2+1 / Relic weapons & accessories across accessible item containers, plus Puppetmaster automaton heads, frames, attachments, and currently equipped automaton parts (`0x0044`).
 - **Missions, Quests & Key Items:** Completed and active missions & quests from incoming log packets (`0x0056`), plus owned Key Item IDs to auto-check completed walkthrough steps.
-- **Regional Fame:** Passively captured when speaking to any regional Fame Checker NPC (`0x0032` / `0x0034`) or via `!fame` chat output.
+- **Regional Fame:** Passively captured when speaking to any regional Fame Checker NPC (`0x0032` / `0x0034`).
 - **Currencies:** Gil and bag currencies (Beastmen's/Kindred's Seals, Ancient Beastcoins, Imperial Pieces, Dynamis currency) from inventory, plus Conquest Points, Imperial Standing, Assault Points, Nyzul Tokens, Zeni, Therion Ichor, and NPC-stored seals when opening **Status → Currencies** (`0x0113`) or zoning (`0x005E`).
 
 ### What the Addon Does NOT Do
@@ -92,7 +90,6 @@ When loaded in Ashita v4 (`/addon load jobservices`), the addon periodically sca
    ```text
    /addon load jobservices
    ```
-   *(Optional: add `/addon load jobservices` to your Ashita startup script to load it automatically.)*
 4. **Refresh in-game data (first time or after reload):**
    - **Zone once** so the server sends your full mission and quest logs.
    - Open **Status → Currencies** once so the server sends Conquest Points, Imperial Standing, Assault Points, Nyzul Tokens, Zeni, and NPC-stored seals.
@@ -132,4 +129,4 @@ When updating the addon to a newer version, replace `jobservices.lua` and keep y
 
 - **Author:** Maestrel
 - **Supported Platform:** Ashita v4 (Final Fantasy XI 75-era — Phoenix & Horizon)
-- If you encounter a bug or a server-specific difference, please open an issue on GitHub!
+- If you encounter a bug or a server-specific difference, please open an issue on Discord (soon to be create)!
