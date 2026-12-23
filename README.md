@@ -11,6 +11,7 @@
 
 ---
 ## Website: https://ffxi-jobservices.numerity.fr
+### Discord: https://discord.gg/SmQcdwPyYY
 
 ## 📸 Media Preview
 
