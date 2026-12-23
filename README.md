@@ -10,6 +10,7 @@
 > **Safety & Privacy First:** This addon has **no in-game UI**, **sends no outgoing packets**, **makes no network requests**, and **never modifies game memory or gameplay**. It passively reads data already sent to your client and saves it locally to `sync.json` on your own PC.
 
 ---
+## Website: https://ffxi-jobservices.numerity.fr
 
 ## 📸 Media Preview
 
