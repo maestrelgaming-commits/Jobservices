@@ -1,6 +1,6 @@
 addon.name = 'jobservices';
 addon.author = 'Maestrel';
-addon.version = '1.5.7';
+addon.version = '0.5.8';
 addon.desc = 'Exports job levels, experience, combat/magic skills, learned spells, tracked job abilities, mission & quest progress, player currencies, persistent obtained log, and currently held items for JOB Services (with automatic Phoenix/Horizon server detection).';
 
 require 'common';
@@ -867,8 +867,9 @@ local function captureAutomatonEquipment(data)
         addFlaggedItemIds(itemIds, data, 0x18, PUP_HEAD_FRAME_ITEM_BASE, 0);
         addFlaggedItemIds(itemIds, data, 0x1C, PUP_FRAME_ITEM_BASE, 0);
         for element = 0, 7 do
+            -- Attachment id = element * 32 + bit (bit 0 of element 0 is unused).
             addFlaggedItemIds(itemIds, data, 0x38 + element * 4,
-                PUP_ATTACHMENT_ITEM_BASE, element * 32 + 1);
+                PUP_ATTACHMENT_ITEM_BASE, element * 32);
         end
     end
 
@@ -1269,6 +1270,7 @@ local function writeSync()
         },
         jobExp = logRecord.jobExp,
         items = collectItems(player),
+        automatonParts = ((player:GetMainJob() == PUP_JOB_ID or player:GetSubJob() == PUP_JOB_ID) and #automatonItemIds > 0) or nil,
         keyItems = collectKeyItems(player),
         spells = collectSpells(player),
         abilities = collectAbilities(player),

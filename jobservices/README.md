@@ -4,7 +4,8 @@ The addon exports every supported job's level, the current main job's experience
 
 ## Install
 
-1. Copy the `jobservices` folder into `Ashita\addons`.
+1. Copy the `jobservices` folder into your `Ashita\addons\` directory.  
+   **Do not copy** the `Jobservices-X.X.X` folder, as this will not work.
 2. In each Ashita installation, open `Ashita\addons\jobservices\config.lua` and set `character` to the character name (or leave it `''` to auto-detect the logged-in name), and set `server` to `'horizon'` or `'phoenix'`. Keeping settings in `config.lua` lets you update `jobservices.lua` later without re-entering your character or server.
 3. In Ashita, load it with `/addon load jobservices` while logged into a character. The addon creates `sync.json` beside itself.
 4. In JOB Services, use **Connect** or **Connect another source** for each Ashita installation and select its `Ashita\addons\jobservices\sync.json`.
